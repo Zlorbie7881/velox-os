@@ -144,19 +144,30 @@ if ($Containerfile -notmatch 'glibc-hwcaps/x86-64-v3') {
 }
 
 $IsoConfig = Get-Content -Raw (Join-Path $RepoRoot "iso\config.toml")
-if ($IsoConfig -notmatch 'rootfs\s*=\s*"btrfs"') {
-    $Errors.Add("INVARIANT: iso/config.toml missing rootfs = `"btrfs`"")
+if ($IsoConfig -notmatch '\[customizations\.installer\.kickstart\]') {
+    $Errors.Add("INVARIANT: iso/config.toml missing [customizations.installer.kickstart]")
 }
 if ($IsoConfig -match 'mountpoint\s*=\s*"/var') {
     $Errors.Add("INVARIANT: iso/config.toml has forbidden /var mountpoint with btrfs")
+}
+if ($IsoConfig -match '(?m)^rootfs\s*=') {
+    $Errors.Add("INVARIANT: iso/config.toml should pass --rootfs btrfs on CLI, not rootfs = under [customizations]")
 }
 
 $BuildIsoYml = Get-Content -Raw (Join-Path $RepoRoot ".github\workflows\build-iso.yml")
 if ($BuildIsoYml -notmatch 'anaconda-iso') {
     $Errors.Add("INVARIANT: build-iso.yml missing --type anaconda-iso")
 }
+if ($BuildIsoYml -notmatch '--rootfs btrfs') {
+    $Errors.Add("INVARIANT: build-iso.yml missing --rootfs btrfs")
+}
 if ($BuildIsoYml -notmatch 'bootc-image-builder') {
     $Errors.Add("INVARIANT: build-iso.yml missing bootc-image-builder")
+}
+
+$BuildLocalSh = Get-Content -Raw (Join-Path $RepoRoot "scripts\build-local.sh")
+if ($BuildLocalSh -notmatch '--rootfs btrfs') {
+    $Errors.Add("INVARIANT: scripts/build-local.sh missing --rootfs btrfs")
 }
 
 $BuildOsYml = Get-Content -Raw (Join-Path $RepoRoot ".github\workflows\build-os.yml")
@@ -164,6 +175,33 @@ foreach ($v in @("latest", "compat", "nvidia-open")) {
     if ($BuildOsYml -notmatch "variant:\s*$v") {
         $Errors.Add("INVARIANT: build-os.yml missing matrix variant '$v'")
     }
+}
+if ($BuildOsYml -notmatch 'sudo podman login') {
+    $Errors.Add("INVARIANT: build-os.yml missing rootful 'sudo podman login'")
+}
+if ($BuildOsYml -notmatch '--digestfile') {
+    $Errors.Add("INVARIANT: build-os.yml missing --digestfile on podman push")
+}
+if ($BuildOsYml -notmatch 'actions/checkout@v7') {
+    $Errors.Add("INVARIANT: build-os.yml should use Node 24 actions/checkout@v7")
+}
+
+$KernelSh = Get-Content -Raw (Join-Path $RepoRoot "build_files\01-kernel.sh")
+if ($KernelSh -match 'enable_copr\s+"kernel-cachyos-lts"|copr\s+enable\s+bieszczaders/kernel-cachyos-lts') {
+    $Errors.Add("INVARIANT: 01-kernel.sh references nonexistent COPR repo bieszczaders/kernel-cachyos-lts")
+}
+if ($KernelSh -match '(?m)^(?!\s*#).*scx-scheds-git') {
+    $Errors.Add("INVARIANT: 01-kernel.sh must not install conflicting scx-scheds-git alongside scx-scheds")
+}
+
+$PkgsSh = Get-Content -Raw (Join-Path $RepoRoot "build_files\02-packages.sh")
+if ($PkgsSh -match '(?m)^\s*mesa-va-drivers\s*\\?\s*$') {
+    $Errors.Add("INVARIANT: 02-packages.sh must not install mesa-va-drivers (conflicts with mesa-va-drivers-freeworld)")
+}
+
+$GpuSh = Get-Content -Raw (Join-Path $RepoRoot "build_files\03-gpu.sh")
+if ($GpuSh -match '(?m)^\s*mesa-va-drivers\s*\\?\s*$') {
+    $Errors.Add("INVARIANT: 03-gpu.sh must not install mesa-va-drivers (conflicts with mesa-va-drivers-freeworld)")
 }
 
 Write-Host "[Check 5] Architecture & CI invariants: checked"

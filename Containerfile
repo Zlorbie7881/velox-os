@@ -3,7 +3,7 @@
 #
 # Variants built from this single Containerfile:
 #   latest      : KERNEL_FLAVOR=cachyos-lto GPU_FLAVOR=main        (x86-64-v3+)
-#   nvidia-open : KERNEL_FLAVOR=cachyos-lto GPU_FLAVOR=nvidia-open (Turing+)
+#   nvidia-open : KERNEL_FLAVOR=cachyos     GPU_FLAVOR=nvidia-open (Turing+)
 #   compat      : KERNEL_FLAVOR=cachyos-lts GPU_FLAVOR=main        (x86-64-v1/v2)
 # =============================================================================
 
@@ -25,10 +25,10 @@ COPY build_files/build-hwcaps.sh /tmp/build-hwcaps.sh
 RUN mkdir -p /out/usr/lib64/glibc-hwcaps/x86-64-v3 && \
     if [ "${BUILD_HWCAPS}" = "true" ]; then \
         dnf install -y --setopt=install_weak_deps=False \
-            gcc gcc-c++ clang lld cmake ninja-build make git curl tar xz \
+            gcc gcc-c++ cmake ninja-build make git curl tar xz \
             binutils python3 && \
         chmod +x /tmp/build-hwcaps.sh && \
-        /tmp/build-hwcaps.sh /out/usr/lib64/glibc-hwcaps/x86-64-v3 && \
+        bash /tmp/build-hwcaps.sh /out/usr/lib64/glibc-hwcaps/x86-64-v3 && \
         dnf clean all; \
     else \
         echo "[velox] Skipping glibc-hwcaps build (BUILD_HWCAPS=${BUILD_HWCAPS})"; \
@@ -53,7 +53,7 @@ ARG IMAGE_VARIANT=latest
 
 LABEL containers.bootc="1" \
       org.opencontainers.image.title="VeloxOS (${IMAGE_VARIANT})" \
-      org.opencontainers.image.description="Hybrid rolling-atomic, hyper-optimized Linux OS with CachyOS LTO kernel, sched_ext, /dev/ntsync, glibc-hwcaps x86-64-v3, and KDE Plasma Wayland." \
+      org.opencontainers.image.description="Hybrid rolling-atomic, hyper-optimized Linux OS with CachyOS kernel, sched_ext, /dev/ntsync, glibc-hwcaps x86-64-v3, and KDE Plasma Wayland." \
       org.opencontainers.image.version="${OS_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0"
 
@@ -63,21 +63,20 @@ COPY --from=hwcaps-builder /out/usr/lib64/glibc-hwcaps/x86-64-v3/ /usr/lib64/gli
 # Apply declarative VeloxOS rootfs overlay
 COPY system_files/ /
 
-# Execute modular OS assembly scripts
+# Execute modular OS assembly scripts via bash explicitly
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
-    --mount=type=cache,dst=/var/cache/libdnf5 \
     --mount=type=tmpfs,dst=/tmp \
-    set -euo pipefail && \
-    export KERNEL_FLAVOR="${KERNEL_FLAVOR}" \
-           GPU_FLAVOR="${GPU_FLAVOR}" \
-           OS_VERSION="${OS_VERSION}" \
-           IMAGE_VARIANT="${IMAGE_VARIANT}" && \
-    chmod +x /ctx/build_files/*.sh 2>/dev/null || true && \
-    bash /ctx/build_files/01-kernel.sh && \
-    bash /ctx/build_files/02-packages.sh && \
-    bash /ctx/build_files/03-gpu.sh && \
-    bash /ctx/build_files/04-desktop-and-tuning.sh && \
-    bash /ctx/build_files/05-cleanup-and-initramfs.sh
+    bash -euo pipefail -c ' \
+        export KERNEL_FLAVOR="'"${KERNEL_FLAVOR}"'" \
+               GPU_FLAVOR="'"${GPU_FLAVOR}"'" \
+               OS_VERSION="'"${OS_VERSION}"'" \
+               IMAGE_VARIANT="'"${IMAGE_VARIANT}"'" && \
+        bash /ctx/build_files/01-kernel.sh && \
+        bash /ctx/build_files/02-packages.sh && \
+        bash /ctx/build_files/03-gpu.sh && \
+        bash /ctx/build_files/04-desktop-and-tuning.sh && \
+        bash /ctx/build_files/05-cleanup-and-initramfs.sh \
+    '
 
 # Validate final bootc container layout before publishing
 RUN bootc container lint

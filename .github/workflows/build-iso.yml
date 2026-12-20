@@ -37,7 +37,7 @@ jobs:
           df -h
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve image reference
         id: vars
@@ -68,7 +68,6 @@ jobs:
             "${BIB_IMAGE}" \
             --type anaconda-iso \
             --rootfs btrfs \
-            --use-librepo=True \
             "${{ steps.vars.outputs.image_ref }}"
 
           sudo chown -R "$(id -u):$(id -g)" output
@@ -77,7 +76,7 @@ jobs:
           ls -lh output/
 
       - name: Upload ISO artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: VeloxOS-${{ steps.vars.outputs.variant }}-ISO
           path: |
@@ -88,7 +87,7 @@ jobs:
 
       - name: Attach ISO to GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             output/${{ steps.vars.outputs.iso_name }}

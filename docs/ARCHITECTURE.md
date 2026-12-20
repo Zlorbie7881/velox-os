@@ -44,7 +44,7 @@ All three variants are produced from the single multi-stage [`Containerfile`](..
 | Variant Tag | `KERNEL_FLAVOR` | `GPU_FLAVOR` | Target Hardware |
 |---|---|---|---|
 | `latest` | `cachyos-lto` | `main` | Modern x86-64-v3+ CPUs (Intel Haswell+ / AMD Excavator+), AMD/Intel/Mesa NVK GPUs |
-| `nvidia-open` | `cachyos-lto` | `nvidia-open` | Same modern CPUs + NVIDIA Turing+ (RTX 20/30/40/50 & GTX 16) with prebuilt open kmods |
+| `nvidia-open` | `cachyos` | `nvidia-open` | Modern x86-64-v3+ CPUs + NVIDIA Turing+ (RTX 20/30/40/50 & GTX 16) with GCC CachyOS kernel + prebuilt open kmods |
 | `compat` | `cachyos-lts` | `main` | Older x86-64-v1/v2 CPUs (pre-2013) or hardware preferring LTS stability |
 
 All images carry the same `glibc-hwcaps/x86-64-v3` directory — older CPUs never hit `SIGILL` because `ld.so` only searches `glibc-hwcaps/x86-64-v3` when the CPU advertises AVX2/BMI1/BMI2/FMA/F16C/LZCNT/MOVBE.

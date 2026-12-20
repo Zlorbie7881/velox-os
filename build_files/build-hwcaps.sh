@@ -3,7 +3,7 @@
 # VeloxOS: Build tiered x86-64-v3 LTO/PGO libraries for glibc-hwcaps
 #
 # Libraries built into $OUT_DIR (/usr/lib64/glibc-hwcaps/x86-64-v3):
-#   1. libzstd   (2-pass PGO + LTO)
+#   1. libzstd   (2-pass PGO + LTO via CMake/Ninja)
 #   2. zlib-ng   (zlib-compat mode + LTO)
 #   3. mimalloc  (LTO, available for per-app preload via velox-run --fast-alloc)
 #
@@ -29,48 +29,68 @@ cd "${WORK_DIR}"
 echo "[hwcaps] Building into ${OUT_DIR} with ${JOBS} jobs"
 
 # -----------------------------------------------------------------------------
-# 1. libzstd — true 2-pass PGO + LTO
+# 1. libzstd — true 2-pass PGO + LTO (single CMake/Ninja build directory)
 # -----------------------------------------------------------------------------
 echo "[hwcaps] [1/3] Fetching zstd v${ZSTD_VER}..."
 curl -fsSL "https://github.com/facebook/zstd/releases/download/v${ZSTD_VER}/zstd-${ZSTD_VER}.tar.gz" \
     -o zstd.tar.gz
 tar -xf zstd.tar.gz
-cd "${WORK_DIR}/zstd-${ZSTD_VER}"
 
+ZSTD_SRC="${WORK_DIR}/zstd-${ZSTD_VER}"
+ZSTD_BUILD="${ZSTD_SRC}/build-zstd"
 PGO_DIR="${WORK_DIR}/zstd-pgo-data"
 CORPUS_DIR="${WORK_DIR}/pgo-corpus"
 mkdir -p "${PGO_DIR}" "${CORPUS_DIR}"
 
-# Build representative training corpus (ELF binaries, C source, text, JSON-like)
+# Build representative training corpus (ELF binaries, C source, text)
 cp /usr/bin/bash "${CORPUS_DIR}/" 2>/dev/null || true
 cp /usr/bin/python3 "${CORPUS_DIR}/" 2>/dev/null || true
-cp lib/compress/zstd_compress.c "${CORPUS_DIR}/"
-cp lib/decompress/zstd_decompress.c "${CORPUS_DIR}/"
-cp README.md "${CORPUS_DIR}/"
+cp "${ZSTD_SRC}/lib/compress/zstd_compress.c" "${CORPUS_DIR}/"
+cp "${ZSTD_SRC}/lib/decompress/zstd_decompress.c" "${CORPUS_DIR}/"
+cp "${ZSTD_SRC}/README.md" "${CORPUS_DIR}/"
 
 echo "[hwcaps] [1/3] zstd Pass 1: Instrumented build (-fprofile-generate)..."
-make -j"${JOBS}" -C programs zstd \
-    MOREFLAGS="${BASE_FLAGS} -fprofile-generate=${PGO_DIR}"
+cmake -S "${ZSTD_SRC}/build/cmake" -B "${ZSTD_BUILD}" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DZSTD_BUILD_SHARED=ON \
+    -DZSTD_BUILD_STATIC=OFF \
+    -DZSTD_BUILD_PROGRAMS=ON \
+    -DZSTD_PROGRAMS_LINK_SHARED=ON \
+    -DZSTD_BUILD_TESTS=OFF \
+    -DCMAKE_C_FLAGS="${BASE_FLAGS} -fprofile-generate=${PGO_DIR}" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-fprofile-generate=${PGO_DIR}" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fprofile-generate=${PGO_DIR}"
+cmake --build "${ZSTD_BUILD}" -j"${JOBS}"
 
 echo "[hwcaps] [1/3] zstd Training run across compression levels 1, 3, 9..."
-ZSTD_BIN="${WORK_DIR}/zstd-${ZSTD_VER}/programs/zstd"
+ZSTD_BIN="${ZSTD_BUILD}/programs/zstd"
+ZSTD_LIB_DIR="${ZSTD_BUILD}/lib"
 for f in "${CORPUS_DIR}"/*; do
     [ -f "$f" ] || continue
     for lvl in 1 3 9; do
-        "${ZSTD_BIN}" -q -f -"${lvl}" "$f" -o "${WORK_DIR}/train.zst"
-        "${ZSTD_BIN}" -q -f -d "${WORK_DIR}/train.zst" -o "${WORK_DIR}/train.out"
+        LD_LIBRARY_PATH="${ZSTD_LIB_DIR}" "${ZSTD_BIN}" -q -f -"${lvl}" "$f" -o "${WORK_DIR}/train.zst"
+        LD_LIBRARY_PATH="${ZSTD_LIB_DIR}" "${ZSTD_BIN}" -q -f -d "${WORK_DIR}/train.zst" -o "${WORK_DIR}/train.out"
     done
 done
 rm -f "${WORK_DIR}/train.zst" "${WORK_DIR}/train.out"
 
 echo "[hwcaps] [1/3] zstd Pass 2: Optimized libzstd (-fprofile-use + LTO)..."
-make -C lib clean
-make -j"${JOBS}" -C lib libzstd \
-    MOREFLAGS="${BASE_FLAGS} ${LTO_FLAGS} -fprofile-use=${PGO_DIR} -fprofile-correction -Wno-error=coverage-mismatch -Wno-error=missing-profile" \
-    LDFLAGS="${LTO_FLAGS}"
+ninja -C "${ZSTD_BUILD}" clean
+cmake -S "${ZSTD_SRC}/build/cmake" -B "${ZSTD_BUILD}" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DZSTD_BUILD_SHARED=ON \
+    -DZSTD_BUILD_STATIC=OFF \
+    -DZSTD_BUILD_PROGRAMS=OFF \
+    -DZSTD_BUILD_TESTS=OFF \
+    -DCMAKE_C_FLAGS="${BASE_FLAGS} ${LTO_FLAGS} -fprofile-use=${PGO_DIR} -fprofile-correction -Wno-error" \
+    -DCMAKE_SHARED_LINKER_FLAGS="${LTO_FLAGS} -fprofile-use=${PGO_DIR}"
+cmake --build "${ZSTD_BUILD}" -j"${JOBS}"
 
-cp -a lib/libzstd.so.* "${OUT_DIR}/"
-ln -sf "$(basename "$(ls -1 lib/libzstd.so.*.*.* | head -n1)")" "${OUT_DIR}/libzstd.so.1"
+cp -a "${ZSTD_BUILD}/lib"/libzstd.so.* "${OUT_DIR}/"
+ZSTD_REAL="$(find "${OUT_DIR}" -maxdepth 1 -type f -name 'libzstd.so.*.*.*' | sort -V | tail -n1)"
+if [ -n "${ZSTD_REAL}" ]; then
+    ln -sf "$(basename "${ZSTD_REAL}")" "${OUT_DIR}/libzstd.so.1"
+fi
 
 # -----------------------------------------------------------------------------
 # 2. zlib-ng (zlib-compat mode) + LTO
@@ -94,8 +114,9 @@ cmake -S "zlib-ng-${ZLIB_NG_VER}" -B build-zlib-ng -G Ninja \
 cmake --build build-zlib-ng -j"${JOBS}"
 
 cp -a build-zlib-ng/libz.so.* "${OUT_DIR}/"
-if [ -e build-zlib-ng/libz.so.1 ]; then
-    ln -sf "$(readlink -f build-zlib-ng/libz.so.1 | xargs basename)" "${OUT_DIR}/libz.so.1"
+ZLIB_REAL="$(find "${OUT_DIR}" -maxdepth 1 -type f -name 'libz.so.*.*.*' | sort -V | tail -n1)"
+if [ -n "${ZLIB_REAL}" ]; then
+    ln -sf "$(basename "${ZLIB_REAL}")" "${OUT_DIR}/libz.so.1"
 fi
 
 # -----------------------------------------------------------------------------
@@ -123,6 +144,18 @@ cp -a build-mimalloc/libmimalloc.so* "${OUT_DIR}/"
 
 # Strip debug symbols to keep image lean
 strip --strip-unneeded "${OUT_DIR}"/*.so* 2>/dev/null || true
+
+# Verify all expected shared libraries were produced
+for required in libzstd.so.1 libz.so.1; do
+    if [ ! -e "${OUT_DIR}/${required}" ]; then
+        echo "[hwcaps] ERROR: Missing expected library ${OUT_DIR}/${required}" >&2
+        exit 1
+    fi
+done
+if ! compgen -G "${OUT_DIR}/libmimalloc.so*" >/dev/null; then
+    echo "[hwcaps] ERROR: Missing expected libmimalloc.so* in ${OUT_DIR}" >&2
+    exit 1
+fi
 
 # Clean build scratch
 rm -rf "${WORK_DIR}"

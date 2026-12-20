@@ -1,21 +1,9 @@
 # =============================================================================
 # VeloxOS Universal Anaconda ISO Configuration (bootc-image-builder)
 #
-# NOTE: bootc-image-builder Btrfs constraints require keeping only "/" and "/boot"
-# under [[customizations.filesystem]] (no custom subvolumes or /var mountpoints).
-# Post-install kickstart applies transparent zstd:1 Btrfs mount options.
+# NOTE: Pass --rootfs btrfs on the bootc-image-builder CLI (do not duplicate
+# rootfs/filesystem fields here for --type anaconda-iso).
 # =============================================================================
-
-[customizations]
-rootfs = "btrfs"
-
-[[customizations.filesystem]]
-mountpoint = "/"
-minsize = "20 GiB"
-
-[[customizations.filesystem]]
-mountpoint = "/boot"
-minsize = "1.5 GiB"
 
 [customizations.installer.kickstart]
 contents = """

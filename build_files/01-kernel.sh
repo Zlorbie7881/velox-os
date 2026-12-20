@@ -4,6 +4,7 @@
 #
 # Supported KERNEL_FLAVOR values:
 #   cachyos-lto : LLVM ThinLTO CachyOS kernel (x86-64-v3+, BORE, sched_ext, ntsync)
+#   cachyos     : GCC CachyOS kernel (x86-64-v3+, best for NVIDIA open akmods)
 #   cachyos-lts : CachyOS LTS kernel (x86-64-v1/v2 compat, sched_ext, ntsync)
 #   stock       : Upstream Fedora kernel (mainline sched_ext & ntsync)
 # =============================================================================
@@ -11,48 +12,70 @@ set -euo pipefail
 
 KERNEL_FLAVOR="${KERNEL_FLAVOR:-cachyos-lto}"
 GPU_FLAVOR="${GPU_FLAVOR:-main}"
+FEDORA_VER="$(rpm -E %fedora)"
 
-echo "[01-kernel] Configuring KERNEL_FLAVOR=${KERNEL_FLAVOR} GPU_FLAVOR=${GPU_FLAVOR}"
+echo "[01-kernel] Configuring KERNEL_FLAVOR=${KERNEL_FLAVOR} GPU_FLAVOR=${GPU_FLAVOR} Fedora=${FEDORA_VER}"
 
-# Ensure dnf5 plugins / copr support exist
 if command -v dnf5 >/dev/null 2>&1; then
     DNF="dnf5"
 else
     DNF="dnf"
 fi
 
+# Direct .repo download avoids requiring dnf5-plugins for 'copr enable'
+enable_copr() {
+    local repo="$1"
+    local url="https://copr.fedorainfracloud.org/coprs/bieszczaders/${repo}/repo/fedora-${FEDORA_VER}/bieszczaders-${repo}-fedora-${FEDORA_VER}.repo"
+    local dst="/etc/yum.repos.d/copr-bieszczaders-${repo}.repo"
+    echo "[01-kernel] Enabling COPR bieszczaders/${repo} -> ${dst}"
+    curl -fsSL "${url}" -o "${dst}"
+}
+
+remove_stock_kernel() {
+    echo "[01-kernel] Removing stock kernel RPMs cleanly (nodeps)..."
+    local STOCK_PKGS
+    STOCK_PKGS="$(rpm -qa --qf '%{NAME}\n' 'kernel*' | grep -E '^kernel($|-core|-modules|-modules-core|-modules-extra|-uki-virt|-devel|-devel-matched)' || true)"
+    if [ -n "${STOCK_PKGS}" ]; then
+        echo "${STOCK_PKGS}" | xargs -r rpm --erase --nodeps
+    fi
+    rm -rf /usr/lib/modules/*
+}
+
 # Always enable CachyOS addons COPR for scx-scheds and scx-tools (scx_loader/scxctl)
-"${DNF}" -y copr enable bieszczaders/kernel-cachyos-addons
+enable_copr "kernel-cachyos-addons"
 
 case "${KERNEL_FLAVOR}" in
     cachyos-lto)
-        "${DNF}" -y copr enable bieszczaders/kernel-cachyos-lto
+        enable_copr "kernel-cachyos-lto"
+        remove_stock_kernel
 
-        # Remove stock kernel packages cleanly so only one kernel remains in /usr/lib/modules
-        "${DNF}" -y remove --setopt=protected_packages= \
-            kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra || true
-
-        PKGS=(kernel-cachyos-lto kernel-cachyos-lto-modules)
+        PKGS=(kernel-cachyos-lto)
         if [ "${GPU_FLAVOR}" = "nvidia-open" ]; then
             PKGS+=(kernel-cachyos-lto-devel-matched)
         fi
+        "${DNF}" -y install --setopt=install_weak_deps=False "${PKGS[@]}"
+        ;;
 
-        "${DNF}" -y install --setopt=install_weak_deps=False --skip-unavailable \
-            "${PKGS[@]}" || "${DNF}" -y install --setopt=install_weak_deps=False \
-            kernel-cachyos-lto $([ "${GPU_FLAVOR}" = "nvidia-open" ] && echo "kernel-cachyos-lto-devel-matched")
+    cachyos)
+        enable_copr "kernel-cachyos"
+        remove_stock_kernel
+
+        PKGS=(kernel-cachyos)
+        if [ "${GPU_FLAVOR}" = "nvidia-open" ]; then
+            PKGS+=(kernel-cachyos-devel-matched)
+        fi
+        "${DNF}" -y install --setopt=install_weak_deps=False "${PKGS[@]}"
         ;;
 
     cachyos-lts)
-        "${DNF}" -y copr enable bieszczaders/kernel-cachyos-lts
-
-        "${DNF}" -y remove --setopt=protected_packages= \
-            kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra || true
+        # Note: kernel-cachyos-lts is packaged inside bieszczaders/kernel-cachyos
+        enable_copr "kernel-cachyos"
+        remove_stock_kernel
 
         PKGS=(kernel-cachyos-lts)
         if [ "${GPU_FLAVOR}" = "nvidia-open" ]; then
             PKGS+=(kernel-cachyos-lts-devel-matched)
         fi
-
         "${DNF}" -y install --setopt=install_weak_deps=False "${PKGS[@]}"
         ;;
 
@@ -67,8 +90,9 @@ case "${KERNEL_FLAVOR}" in
 esac
 
 # Install sched_ext BPF schedulers and scx_loader/scxctl daemon
+# (Never install scx-scheds-git alongside scx-scheds — they conflict.)
 "${DNF}" -y install --setopt=install_weak_deps=False --skip-unavailable \
-    scx-scheds scx-tools scx-scheds-git
+    scx-scheds scx-tools
 
 # Allow BPF/kernel module loading under SELinux if policy tools are present
 if command -v setsebool >/dev/null 2>&1; then

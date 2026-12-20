@@ -11,7 +11,7 @@ VeloxOS delivers bleeding-edge kernel and driver performance with **unbreakable 
 - **Hybrid Rolling-Atomic Base**: Built from `ghcr.io/ublue-os/kinoite-main:latest` as a signed OCI/`bootc` container image with weekly rolling CI rebuilds and single-command rollbacks (`sudo bootc rollback`).
 - **Three Variants from One `Containerfile`**:
   - `latest`: Universal `x86-64-v3` + CachyOS LLVM ThinLTO kernel (`sched_ext` + `/dev/ntsync`) + Mesa AMD/Intel/NVK.
-  - `nvidia-open`: Same CachyOS ThinLTO kernel + prebuilt NVIDIA open kernel modules (`nvidia-drm.modeset=1`, CUDA/NVENC, VA-API, container toolkit).
+  - `nvidia-open`: GCC CachyOS x86-64-v3 kernel + prebuilt NVIDIA open kernel modules (`nvidia-drm.modeset=1`, CUDA/NVENC, VA-API).
   - `compat`: `x86-64-v1/v2` fallback kernel (`kernel-cachyos-lts`) for pre-2013 CPUs, while still accelerating modern CPUs automatically via `glibc-hwcaps/x86-64-v3`.
 - **Adaptive Performance Engine (`velox-adaptive`)**: Continuously inspects workloads, AC/battery state, and active processes to switch `sched_ext` schedulers (`scx_lavd`, `scx_bpfland`, `scx_rusty`) via `scx_loader` D-Bus + power profiles with hysteresis so it never thrashes.
 - **Tiered `x86-64-v3` LTO/PGO Libraries**: Multi-stage build compiles `libzstd` (2-pass **PGO + LTO**), `zlib-ng` (zlib-compat + LTO), and `mimalloc` (LTO) into `/usr/lib64/glibc-hwcaps/x86-64-v3/` — loaded automatically by `ld.so` only on capable CPUs.

@@ -19,7 +19,7 @@ case "${VARIANT}" in
         GPU_FLAVOR="main"
         ;;
     nvidia-open)
-        KERNEL_FLAVOR="cachyos-lto"
+        KERNEL_FLAVOR="cachyos"
         GPU_FLAVOR="nvidia-open"
         ;;
     compat)

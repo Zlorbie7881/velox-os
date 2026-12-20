@@ -12,7 +12,7 @@ if [ "${#KDIRS[@]}" -eq 0 ]; then
     exit 1
 fi
 
-# Keep only the newest kernel directory if a stale empty directory remained
+# Keep only the newest kernel directory if a stale directory remained
 LATEST_KDIR="${KDIRS[-1]}"
 KVER="$(basename "${LATEST_KDIR}")"
 
@@ -23,6 +23,16 @@ if [ "${#KDIRS[@]}" -gt 1 ]; then
             rm -rf "${d}"
         fi
     done
+fi
+
+if [ ! -f "/usr/lib/modules/${KVER}/vmlinuz" ]; then
+    echo "[05-cleanup] ERROR: /usr/lib/modules/${KVER}/vmlinuz is missing!" >&2
+    exit 1
+fi
+
+# Ensure /boot stays empty in the OCI image as required by bootc container lint
+if [ -d /boot ]; then
+    rm -rf /boot/*
 fi
 
 echo "[05-cleanup] Running depmod for ${KVER}..."
@@ -50,10 +60,10 @@ elif command -v dnf >/dev/null 2>&1; then
 fi
 
 rm -rf /tmp/* /var/tmp/*
-rm -rf /var/cache/libdnf5/* /var/cache/dnf/* 2>/dev/null || true
+rm -rf /var/cache/* 2>/dev/null || true
+rm -rf /var/lib/dnf/* 2>/dev/null || true
 find /var/log -type f -delete 2>/dev/null || true
 
-# Ensure /var/run and /var/lock symlinks stay valid for OSTree/bootc
 echo "[05-cleanup] Initramfs ready:"
 ls -lh "/usr/lib/modules/${KVER}/initramfs.img"
 echo "[05-cleanup] Cleanup complete."

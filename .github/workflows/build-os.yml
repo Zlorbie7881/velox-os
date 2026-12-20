@@ -39,7 +39,7 @@ jobs:
             gpu_flavor: main
             build_hwcaps: "true"
           - variant: nvidia-open
-            kernel_flavor: cachyos-lto
+            kernel_flavor: cachyos
             gpu_flavor: nvidia-open
             build_hwcaps: "true"
 
@@ -51,7 +51,12 @@ jobs:
           df -h
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Pre-flight syntax checks
+        run: |
+          bash -n build_files/*.sh system_files/usr/bin/veloxctl system_files/usr/bin/velox-run system_files/usr/libexec/velox/*.sh scripts/build-local.sh
+          python3 -m py_compile system_files/usr/libexec/velox/velox-adaptive.py
 
       - name: Lowercase registry owner
         id: repo
@@ -60,12 +65,16 @@ jobs:
           echo "owner=${OWNER}" >> "${GITHUB_OUTPUT}"
           echo "image=ghcr.io/${OWNER}/${IMAGE_NAME}" >> "${GITHUB_OUTPUT}"
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+      - name: Log in to GitHub Container Registry (Cosign / user)
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to GitHub Container Registry (rootful Podman)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Build OCI image with Buildah/Podman
         id: build
@@ -93,19 +102,18 @@ jobs:
         run: |
           IMAGE_TAG="${{ steps.repo.outputs.image }}:${{ matrix.variant }}"
           DATE_TAG="${{ steps.repo.outputs.image }}:${{ matrix.variant }}-$(date -u +%Y%m%d)"
-          sudo podman push "${IMAGE_TAG}"
+          sudo podman push --digestfile /tmp/digest.txt "${IMAGE_TAG}"
           sudo podman push "${DATE_TAG}"
-          DIGEST="$(sudo podman inspect --format '{{.Digest}}' "${IMAGE_TAG}")"
+          DIGEST="$(tr -d '[:space:]' < /tmp/digest.txt)"
           echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "Pushed ${IMAGE_TAG} (${DIGEST})"
 
       - name: Install Cosign
         if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@v4
 
       - name: Sign image with Sigstore Cosign (keyless OIDC)
         if: github.event_name != 'pull_request'
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           IMAGE_REF="${{ steps.repo.outputs.image }}@${{ steps.push.outputs.digest }}"
           cosign sign --yes "${IMAGE_REF}"
