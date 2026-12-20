@@ -1,0 +1,111 @@
+name: Build VeloxOS Images
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - "LICENSE"
+  schedule:
+    # Weekly rolling rebuild every Sunday at 04:00 UTC
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+env:
+  IMAGE_NAME: velox-os
+  BASE_IMAGE: ghcr.io/ublue-os/kinoite-main:latest
+  OS_VERSION: "2026.1"
+
+jobs:
+  build:
+    name: Build (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: latest
+            kernel_flavor: cachyos-lto
+            gpu_flavor: main
+            build_hwcaps: "true"
+          - variant: compat
+            kernel_flavor: cachyos-lts
+            gpu_flavor: main
+            build_hwcaps: "true"
+          - variant: nvidia-open
+            kernel_flavor: cachyos-lto
+            gpu_flavor: nvidia-open
+            build_hwcaps: "true"
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker system prune -af || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lowercase registry owner
+        id: repo
+        run: |
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "owner=${OWNER}" >> "${GITHUB_OUTPUT}"
+          echo "image=ghcr.io/${OWNER}/${IMAGE_NAME}" >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build OCI image with Buildah/Podman
+        id: build
+        run: |
+          IMAGE_TAG="${{ steps.repo.outputs.image }}:${{ matrix.variant }}"
+          DATE_TAG="${{ steps.repo.outputs.image }}:${{ matrix.variant }}-$(date -u +%Y%m%d)"
+          echo "tags=${IMAGE_TAG} ${DATE_TAG}" >> "${GITHUB_OUTPUT}"
+
+          sudo podman build \
+            --format oci \
+            --file Containerfile \
+            --build-arg BASE_IMAGE="${BASE_IMAGE}" \
+            --build-arg KERNEL_FLAVOR="${{ matrix.kernel_flavor }}" \
+            --build-arg GPU_FLAVOR="${{ matrix.gpu_flavor }}" \
+            --build-arg BUILD_HWCAPS="${{ matrix.build_hwcaps }}" \
+            --build-arg OS_VERSION="${OS_VERSION}" \
+            --build-arg IMAGE_VARIANT="${{ matrix.variant }}" \
+            --tag "${IMAGE_TAG}" \
+            --tag "${DATE_TAG}" \
+            .
+
+      - name: Push OCI image to GHCR
+        id: push
+        if: github.event_name != 'pull_request'
+        run: |
+          IMAGE_TAG="${{ steps.repo.outputs.image }}:${{ matrix.variant }}"
+          DATE_TAG="${{ steps.repo.outputs.image }}:${{ matrix.variant }}-$(date -u +%Y%m%d)"
+          sudo podman push "${IMAGE_TAG}"
+          sudo podman push "${DATE_TAG}"
+          DIGEST="$(sudo podman inspect --format '{{.Digest}}' "${IMAGE_TAG}")"
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign image with Sigstore Cosign (keyless OIDC)
+        if: github.event_name != 'pull_request'
+        env:
+          COSIGN_EXPERIMENTAL: "1"
+        run: |
+          IMAGE_REF="${{ steps.repo.outputs.image }}@${{ steps.push.outputs.digest }}"
+          cosign sign --yes "${IMAGE_REF}"

@@ -1,0 +1,9 @@
+# VeloxOS storage I/O scheduler tuning
+# NVMe SSDs: bypass blk-mq scheduler for lowest latency
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+
+# SATA/SAS SSDs (non-rotational): mq-deadline
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+
+# Rotational HDDs: BFQ for desktop responsiveness under I/O
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"

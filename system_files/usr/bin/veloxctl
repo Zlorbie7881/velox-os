@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# =============================================================================
+# veloxctl — VeloxOS System Control CLI
+# =============================================================================
+set -euo pipefail
+
+OVERRIDE_FILE="/run/velox/profile-override"
+STATE_FILE="/run/velox/adaptive-state.json"
+HW_FILE="/run/velox/hw-profile.env"
+
+usage() {
+    cat <<'EOF'
+Usage: veloxctl <command> [args]
+
+Commands:
+  status                                  Show OS variant, kernel, sched_ext, profile, CPU/GPU
+  profile <auto|gaming|workstation|desktop|powersave>
+                                          Switch or lock the adaptive performance profile
+  scheduler <lavd|bpfland|rusty|off>      Directly switch the sched_ext eBPF scheduler
+  verify-hwcaps                           Check if ld.so loads glibc-hwcaps/x86-64-v3 libs
+  enable-nvidia                           Switch image to nvidia-open variant via bootc
+  snapshot [description]                  Take a Btrfs Snapper snapshot of /home
+  update                                  Fetch and stage latest atomic VeloxOS update
+  rollback                                Roll back to previous atomic OS deployment
+  help                                    Show this help message
+EOF
+}
+
+cmd_status() {
+    echo "=== VeloxOS Status ==="
+    if [ -f /usr/lib/os-release ]; then
+        PRETTY="$(grep '^PRETTY_NAME=' /usr/lib/os-release | cut -d= -f2- | tr -d '"')"
+        echo "OS        : ${PRETTY}"
+    fi
+    echo "Kernel    : $(uname -r)"
+
+    if [ -f /sys/kernel/sched_ext/state ]; then
+        SCX_STATE="$(cat /sys/kernel/sched_ext/state 2>/dev/null || echo unknown)"
+        SCX_OPS="$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo none)"
+        echo "sched_ext : ${SCX_STATE} (ops=${SCX_OPS})"
+    else
+        echo "sched_ext : unavailable on current kernel"
+    fi
+
+    if [ -c /dev/ntsync ]; then
+        echo "ntsync    : /dev/ntsync active"
+    else
+        echo "ntsync    : inactive"
+    fi
+
+    if [ -f "${STATE_FILE}" ]; then
+        echo "Adaptive  : $(tr -d '\n' < "${STATE_FILE}")"
+    else
+        echo "Adaptive  : state file not yet created"
+    fi
+
+    if [ -f "${HW_FILE}" ]; then
+        # shellcheck disable=SC1090
+        source "${HW_FILE}"
+        echo "CPU Tier  : ${VELOX_CPU_TIER:-unknown}"
+        echo "Chassis   : ${VELOX_CHASSIS:-unknown}"
+        echo "GPUs      : AMD=${VELOX_HAS_AMD:-?} Intel=${VELOX_HAS_INTEL:-?} NVIDIA=${VELOX_HAS_NVIDIA:-?} Hybrid=${VELOX_HYBRID_GPU:-?}"
+        if [ "${VELOX_NVIDIA_HINT:-false}" = "true" ]; then
+            echo "Hint      : Run 'veloxctl enable-nvidia' to switch to the prebuilt NVIDIA Open stack."
+        fi
+    fi
+
+    if command -v bootc >/dev/null 2>&1; then
+        echo ""
+        echo "=== bootc status ==="
+        bootc status --verbose 2>/dev/null | head -n 20 || true
+    fi
+}
+
+cmd_profile() {
+    local target="${1:-}"
+    case "${target}" in
+        auto|gaming|workstation|desktop|powersave)
+            sudo mkdir -p /run/velox
+            echo "${target}" | sudo tee "${OVERRIDE_FILE}" >/dev/null
+            echo "[veloxctl] Set adaptive profile to '${target}'."
+            ;;
+        *)
+            echo "ERROR: Invalid profile '${target}'. Choose: auto | gaming | workstation | desktop | powersave" >&2
+            exit 1
+            ;;
+    esac
+}
+
+cmd_scheduler() {
+    local s="${1:-}"
+    case "${s}" in
+        lavd)    sudo scxctl switch --sched scx_lavd --mode gaming || sudo scxctl switch scx_lavd ;;
+        bpfland) sudo scxctl switch --sched scx_bpfland --mode auto || sudo scxctl switch scx_bpfland ;;
+        rusty)   sudo scxctl switch --sched scx_rusty --mode auto || sudo scxctl switch scx_rusty ;;
+        off)     sudo scxctl stop ;;
+        *)
+            echo "ERROR: Invalid scheduler '${s}'. Choose: lavd | bpfland | rusty | off" >&2
+            exit 1
+            ;;
+    esac
+}
+
+cmd_verify_hwcaps() {
+    echo "=== glibc-hwcaps CPU Capability Check ==="
+    /usr/lib64/ld-linux-x86-64.so.2 --help | sed -n '/glibc-hwcaps/,/Subdirectories/p' || true
+    echo ""
+    echo "=== Installed x86-64-v3 Optimized Libraries ==="
+    ls -lh /usr/lib64/glibc-hwcaps/x86-64-v3/ 2>/dev/null || echo "(directory empty or missing)"
+}
+
+cmd_enable_nvidia() {
+    if ! command -v bootc >/dev/null 2>&1; then
+        echo "ERROR: bootc command not found." >&2
+        exit 1
+    fi
+    local CURRENT_REF
+    CURRENT_REF="$(bootc status --json 2>/dev/null | jq -r '.status.booted.image.image.image // empty' 2>/dev/null || true)"
+    if [ -n "${CURRENT_REF}" ]; then
+        local REPO="${CURRENT_REF%%:*}"
+        local TARGET_REF="${REPO}:nvidia-open"
+        echo "[veloxctl] Switching to ${TARGET_REF} ..."
+        sudo bootc switch "${TARGET_REF}"
+        echo "[veloxctl] Reboot to activate NVIDIA Open drivers."
+    else
+        echo "ERROR: Could not detect current bootc registry reference." >&2
+        echo "Run manually: sudo bootc switch ghcr.io/<owner>/velox-os:nvidia-open" >&2
+        exit 1
+    fi
+}
+
+cmd_snapshot() {
+    local desc="${1:-veloxctl-manual}"
+    if ! command -v snapper >/dev/null 2>&1; then
+        echo "ERROR: snapper is not installed." >&2
+        exit 1
+    fi
+    sudo snapper -c home create --description "${desc}"
+    echo "[veloxctl] Created Btrfs snapshot for /home: '${desc}'"
+}
+
+cmd_update() {
+    echo "[veloxctl] Fetching and staging latest atomic VeloxOS image..."
+    sudo bootc upgrade
+    echo "[veloxctl] Reboot to apply the updated deployment."
+}
+
+cmd_rollback() {
+    echo "[veloxctl] Rolling back to previous atomic deployment..."
+    sudo bootc rollback
+    echo "[veloxctl] Reboot to boot into the previous deployment."
+}
+
+case "${1:-help}" in
+    status)        cmd_status ;;
+    profile)       shift; cmd_profile "${1:-}" ;;
+    scheduler)     shift; cmd_scheduler "${1:-}" ;;
+    verify-hwcaps) cmd_verify_hwcaps ;;
+    enable-nvidia) cmd_enable_nvidia ;;
+    snapshot)      shift; cmd_snapshot "${1:-veloxctl-manual}" ;;
+    update)        cmd_update ;;
+    rollback)      cmd_rollback ;;
+    help|-h|--help) usage ;;
+    *)
+        echo "ERROR: Unknown command '${1}'" >&2
+        usage
+        exit 1
+        ;;
+esac

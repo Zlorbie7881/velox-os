@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# =============================================================================
+# velox-run — Launch games or apps with ntsync, gamemode, optional mimalloc/gamescope
+# Usage:
+#   velox-run [--fast-alloc] [--gamescope] [--] <command> [args...]
+# =============================================================================
+set -euo pipefail
+
+FAST_ALLOC=false
+USE_GAMESCOPE=false
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --fast-alloc)
+            FAST_ALLOC=true
+            shift
+            ;;
+        --gamescope)
+            USE_GAMESCOPE=true
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -h|--help)
+            echo "Usage: velox-run [--fast-alloc] [--gamescope] [--] <command> [args...]"
+            exit 0
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ "$#" -eq 0 ]; then
+    echo "ERROR: No command provided." >&2
+    exit 1
+fi
+
+export PROTON_USE_NTSYNC=1
+
+if [ "${FAST_ALLOC}" = true ]; then
+    MI_LIB="/usr/lib64/glibc-hwcaps/x86-64-v3/libmimalloc.so"
+    if [ -f "${MI_LIB}" ] && /usr/lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q "x86-64-v3 (supported, searched)"; then
+        export LD_PRELOAD="${MI_LIB}${LD_PRELOAD:+:${LD_PRELOAD}}"
+    fi
+fi
+
+CMD=("$@")
+
+if command -v gamemoderun >/dev/null 2>&1; then
+    CMD=(gamemoderun "${CMD[@]}")
+fi
+
+if [ "${USE_GAMESCOPE}" = true ] && command -v gamescope >/dev/null 2>&1; then
+    CMD=(gamescope -f -- "${CMD[@]}")
+fi
+
+exec "${CMD[@]}"

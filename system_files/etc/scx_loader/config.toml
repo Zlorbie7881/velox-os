@@ -1,0 +1,26 @@
+# VeloxOS sched_ext loader configuration
+# Managed dynamically at runtime by velox-adaptive.service and veloxctl
+
+default_sched = "scx_bpfland"
+default_mode = "Auto"
+
+[scheds.scx_bpfland]
+auto_mode = []
+gaming_mode = ["-m", "performance"]
+lowlatency_mode = ["-m", "performance", "-s", "5000"]
+powersave_mode = ["-m", "powersave"]
+server_mode = ["-m", "all"]
+
+[scheds.scx_lavd]
+auto_mode = []
+gaming_mode = ["--performance"]
+lowlatency_mode = ["--performance"]
+powersave_mode = ["--powersave"]
+server_mode = []
+
+[scheds.scx_rusty]
+auto_mode = []
+gaming_mode = []
+lowlatency_mode = []
+powersave_mode = []
+server_mode = []

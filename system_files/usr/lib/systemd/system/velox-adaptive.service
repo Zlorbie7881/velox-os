@@ -1,0 +1,15 @@
+[Unit]
+Description=VeloxOS Adaptive Performance Engine (sched_ext & power profiles)
+After=dbus.service scx_loader.service tuned-ppd.service power-profiles-daemon.service velox-hw-detect.service
+Wants=scx_loader.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/libexec/velox/velox-adaptive.py
+Restart=on-failure
+RestartSec=3
+MemoryMax=64M
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

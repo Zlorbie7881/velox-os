@@ -1,0 +1,14 @@
+# Enforce LF line endings for all Linux scripts, configs, and container assets
+* text=auto eol=lf
+
+# Windows PowerShell scripts keep CRLF
+*.ps1 text eol=crlf
+
+# Binary files
+*.iso binary
+*.img binary
+*.qcow2 binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

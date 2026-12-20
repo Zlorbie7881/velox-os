@@ -1,0 +1,95 @@
+name: Build Universal ISO
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "VeloxOS image variant to turn into a bootable ISO"
+        required: true
+        default: latest
+        type: choice
+        options:
+          - latest
+          - nvidia-open
+          - compat
+
+permissions:
+  contents: write
+  packages: read
+
+env:
+  IMAGE_NAME: velox-os
+  BIB_IMAGE: quay.io/centos-bootc/bootc-image-builder:latest
+
+jobs:
+  build-iso:
+    name: Build Anaconda Btrfs ISO (${{ github.event.inputs.variant || 'latest' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker system prune -af || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve image reference
+        id: vars
+        run: |
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          VARIANT="${{ github.event.inputs.variant || 'latest' }}"
+          IMAGE_REF="ghcr.io/${OWNER}/${IMAGE_NAME}:${VARIANT}"
+          echo "variant=${VARIANT}" >> "${GITHUB_OUTPUT}"
+          echo "image_ref=${IMAGE_REF}" >> "${GITHUB_OUTPUT}"
+          echo "iso_name=VeloxOS-${VARIANT}.iso" >> "${GITHUB_OUTPUT}"
+
+      - name: Pull OCI image into rootful Podman storage
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman pull "${{ steps.vars.outputs.image_ref }}"
+
+      - name: Build Anaconda Btrfs ISO with bootc-image-builder
+        run: |
+          mkdir -p output
+          sudo podman run \
+            --rm \
+            --privileged \
+            --pull=newer \
+            --security-opt label=type:unconfined_t \
+            -v "$(pwd)/iso/config.toml:/config.toml:ro" \
+            -v "$(pwd)/output:/output" \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            "${BIB_IMAGE}" \
+            --type anaconda-iso \
+            --rootfs btrfs \
+            --use-librepo=True \
+            "${{ steps.vars.outputs.image_ref }}"
+
+          sudo chown -R "$(id -u):$(id -g)" output
+          mv output/bootiso/install.iso "output/${{ steps.vars.outputs.iso_name }}"
+          (cd output && sha256sum "${{ steps.vars.outputs.iso_name }}" > "${{ steps.vars.outputs.iso_name }}.sha256")
+          ls -lh output/
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VeloxOS-${{ steps.vars.outputs.variant }}-ISO
+          path: |
+            output/${{ steps.vars.outputs.iso_name }}
+            output/${{ steps.vars.outputs.iso_name }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach ISO to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            output/${{ steps.vars.outputs.iso_name }}
+            output/${{ steps.vars.outputs.iso_name }}.sha256

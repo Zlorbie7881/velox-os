@@ -1,0 +1,2 @@
+# Grant active desktop users access to /dev/ntsync for Wine/Proton NT synchronization
+KERNEL=="ntsync", MODE="0660", TAG+="uaccess"

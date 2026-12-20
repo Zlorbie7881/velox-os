@@ -1,0 +1,13 @@
+[Unit]
+Description=VeloxOS Idempotent First-Boot Setup (Flathub, Btrfs zstd, Snapper)
+ConditionPathExists=!/var/lib/velox/firstboot.done
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/velox/velox-firstboot.sh
+
+[Install]
+WantedBy=multi-user.target

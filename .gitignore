@@ -1,0 +1,24 @@
+# Build outputs & disk images
+output/
+*.iso
+*.iso.sha256
+*.qcow2
+*.raw
+*.img
+*.vmdk
+
+# Caches & temp files
+.cache/
+tmp/
+*.tmp
+*.log
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Secrets / local env
+.env
+.env.local
+cosign.key
