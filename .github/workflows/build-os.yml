@@ -110,7 +110,7 @@ jobs:
 
       - name: Install Cosign
         if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@v4
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign image with Sigstore Cosign (keyless OIDC)
         if: github.event_name != 'pull_request'
