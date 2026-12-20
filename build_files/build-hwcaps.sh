@@ -65,9 +65,9 @@ rm -f "${WORK_DIR}/train.zst" "${WORK_DIR}/train.out"
 
 echo "[hwcaps] [1/3] zstd Pass 2: Optimized libzstd (-fprofile-use + LTO)..."
 make -C lib clean
-make -j"${JOBS}" -C lib libzstd.so \
+make -j"${JOBS}" -C lib libzstd \
     MOREFLAGS="${BASE_FLAGS} ${LTO_FLAGS} -fprofile-use=${PGO_DIR} -fprofile-correction -Wno-error=coverage-mismatch -Wno-error=missing-profile" \
-    LDFLAGS="-shared ${LTO_FLAGS}"
+    LDFLAGS="${LTO_FLAGS}"
 
 cp -a lib/libzstd.so.* "${OUT_DIR}/"
 ln -sf "$(basename "$(ls -1 lib/libzstd.so.*.*.* | head -n1)")" "${OUT_DIR}/libzstd.so.1"
