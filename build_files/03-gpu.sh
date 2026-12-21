@@ -51,7 +51,7 @@ case "${GPU_FLAVOR}" in
             xorg-x11-drv-nvidia
             xorg-x11-drv-nvidia-cuda-libs
             xorg-x11-drv-nvidia-power
-            nvidia-vaapi-driver
+            libva-nvidia-driver
         )
         # CachyOS matched kernel headers are installed in 01-kernel.sh
         if [ "${KERNEL_FLAVOR}" = "stock" ]; then
