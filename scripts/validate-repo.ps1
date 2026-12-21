@@ -143,6 +143,17 @@ if ($Containerfile -notmatch 'glibc-hwcaps/x86-64-v3') {
     $Errors.Add("INVARIANT: Containerfile missing glibc-hwcaps/x86-64-v3 stage")
 }
 
+$HwcapsSh = Get-Content -Raw (Join-Path $RepoRoot "build_files\build-hwcaps.sh")
+$ZstdVersionMatch = [regex]::Match($HwcapsSh, '(?m)^ZSTD_VER="(?<version>\d+\.\d+\.\d+)"$')
+$ZstdVersion = if ($ZstdVersionMatch.Success) {
+    [version]$ZstdVersionMatch.Groups["version"].Value
+} else {
+    [version]"0.0.0"
+}
+if ($ZstdVersion -lt [version]"1.6.0") {
+    $Errors.Add("INVARIANT: build-hwcaps.sh must use zstd >= 1.6.0 to match the Fedora 45 libzstd ABI")
+}
+
 $IsoConfig = Get-Content -Raw (Join-Path $RepoRoot "iso\config.toml")
 if ($IsoConfig -notmatch '\[customizations\.installer\.kickstart\]') {
     $Errors.Add("INVARIANT: iso/config.toml missing [customizations.installer.kickstart]")
