@@ -16,7 +16,7 @@ OUT_DIR="${1:-/out/usr/lib64/glibc-hwcaps/x86-64-v3}"
 WORK_DIR="/tmp/hwcaps-src"
 JOBS="$(nproc)"
 
-ZSTD_VER="1.5.7"
+ZSTD_VER="1.6.0"
 ZLIB_NG_VER="2.2.4"
 MIMALLOC_VER="2.1.7"
 
